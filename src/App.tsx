@@ -107,10 +107,10 @@ function Entries({ data, rows, open }: { data: Data; rows: Row[]; open: (id: str
 
 function Rooms({ data, rows, openRoom }: P) {
   const floors = [...new Set(data.rooms.map((r) => r.floor))].sort((a, b) => b - a)
-  return <>{floors.map((f) => <section key={f}><h2>{floorName(f)}</h2><div className="tiles">{data.rooms.filter((r) => r.floor === f).map((r) => {
+  return <><div className="row"><button className="primary" onClick={() => openRoom({})}><Plus /> Dodaj pomieszczenie</button></div>{floors.map((f) => <section key={f}><h2>{floorName(f)}</h2><div className="tiles">{data.rooms.filter((r) => r.floor === f).map((r) => {
     const mine = rows.filter((x) => x.room === r.id), v = sum(mine), b = r.budget == null ? null : gr(r.budget)
     return <button key={r.id} onClick={() => openRoom(r)}><b>{r.name}</b><small>{r.area_m2 ? `${String(r.area_m2).replace('.', ',')} m²` : 'bez metrażu'}</small><strong>{money0(v)}</strong><Bar s={byStatus(mine)} budget={b} /><small className={b != null && v > b ? 'over' : ''}>{b == null ? 'bez budżetu' : v > b ? `${money0(v - b)} ponad budżet` : `z ${money0(b)}`}</small></button>
-  })}</div></section>)}<button onClick={() => openRoom({})}><Plus /> Dodaj pomieszczenie</button></>
+  })}</div></section>)}</>
 }
 
 const numOr = (s: string) => { const n = s.trim() ? Number(s.replace(',', '.')) : null; return n != null && !(n > 0) ? NaN : n }
@@ -147,11 +147,11 @@ function Crews({ api, data, act, open }: P) {
   const [busy, setBusy] = useState('')
   const list = data.contractors.map((c) => { const t = { value: 0, paid: 0, left: 0 }; for (const d of data.documents) if (d.contractor_id === c.id && d.type !== 'plan') { const x = tot.get(d.id)!; t.value += x.value; t.paid += x.paid; t.left += x.left } return { c, t } }).sort((a, b) => b.t.value - a.t.value)
   return <>
+    <div className="row"><button className="primary" onClick={() => setEdit({ id: '', name: '', kind: 'wykonawca', phone: '', notes: '' })}><Plus /> Dodaj wykonawcę lub sklep</button></div>
     <h2>Do zapłaty</h2>
     {due.length ? <ul className="entries dues">{due.map((p) => { const d = docs.get(p.document_id)!; return <li key={p.id}><button onClick={() => open(d.id)}><span><b>{name(d.contractor_id)}</b><small className={p.due_date && p.due_date < now ? 'over' : ''}>{[p.due_date ? (p.due_date < now ? 'po terminie, ' : '') + day(p.due_date) : 'bez terminu', p.note].filter(Boolean).join(' · ')}</small></span><span className="amt">{money(gr(p.amount))}</span></button>
       <button disabled={!!busy} onClick={async () => { setBusy(p.id); await act(() => api.saveDoc(markPaid(data, d.id, p.id), d.updated_at)); setBusy('') }}>{d.type === 'zwrot' ? 'Wróciło' : 'Zapłacone'}</button></li> })}</ul> : <p className="hint">Nie ma zaplanowanych płatności. Terminy i transze dodasz w umowie lub fakturze.</p>}
     {(['wykonawca', 'sklep'] as const).map((k) => <section key={k}><h2>{k === 'sklep' ? 'Sklepy' : 'Wykonawcy'}</h2><ul className="entries">{list.filter((x) => x.c.kind === k).map(({ c, t }) => <li key={c.id}><button onClick={() => setEdit(c)}><span><b>{c.name}</b><small>{c.phone || 'bez telefonu'}</small></span><span className="amt">{money(t.value)}<small>{t.left ? `zostało ${money(t.left)}` : 'rozliczone'}</small></span></button></li>)}</ul></section>)}
-    <button onClick={() => setEdit({ id: '', name: '', kind: 'wykonawca', phone: '', notes: '' })}><Plus /> Dodaj wykonawcę lub sklep</button>
     {edit && <CrewDialog key={edit.id} {...{ api, data, act, open }} c={edit} onClose={() => setEdit(null)} />}
   </>
 }
