@@ -74,6 +74,18 @@ do $$ declare t uuid; w uuid; q timestamptz; begin
   insert into public.photos(public_id,defect_id) values ('wykanczanie/00000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001');
   insert into public.photos(public_id,room_id,wall) values ('wykanczanie/00000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001','północna');
 end $$;
+do $$ declare c uuid; ro uuid := '10000000-0000-0000-0000-000000000001'; n text; begin
+  select id into c from public.photo_categories where name='Hydraulika'; select name into n from public.rooms where id=ro;
+  assert public.photo_folder(null,null,ro,c)='Budowa/'||n||'/Hydraulika';
+  assert public.photo_folder(null,null,null,null)='Budowa/Cały dom/Bez kategorii';
+  assert public.photo_folder(null,'20000000-0000-0000-0000-000000000001',null,null)='Budowa/Cały dom/Usterki';
+  assert private.folder_part(' Łazienka / WC & pralnia ','x')='Łazienka WC pralnia';
+  assert (select count(*) from public.photos_to_move())=2;
+  update public.photos set category_id=c where room_id=ro; update public.photos p set folder=t.target from public.photos_to_move() t where t.id=p.id;
+  assert (select count(*) from public.photos_to_move())=0;
+  update public.photo_categories set name='Woda' where id=c; assert (select target from public.photos_to_move())='Budowa/'||n||'/Woda';
+end $$;
+select pg_temp.fails($$delete from public.photo_categories where name='Woda'$$,'foreign key');
 select pg_temp.fails($$insert into public.photos(public_id,defect_id,document_id) select 'wykanczanie/00000000-0000-0000-0000-000000000003','20000000-0000-0000-0000-000000000001',id from public.documents limit 1$$,'check constraint');
 select pg_temp.fails($$delete from public.stages where name='Izolacja podłóg i ogrzewanie'$$,'foreign key');
 reset role;
@@ -83,7 +95,7 @@ do $$ declare a jsonb := public.load_all(); b jsonb; begin
   perform private.make_backup(); delete from public.documents; delete from public.defects;
   perform private.restore_backup((select data from public.backups order by id desc limit 1)); b := public.load_all();
   assert jsonb_array_length(a->'documents')=5 and (a->'documents') @> (b->'documents') and (b->'documents') @> (a->'documents');
-  assert (a->'splits') @> (b->'splits') and (a->'items') @> (b->'items') and (a->'payments') @> (b->'payments') and (a->'rooms')=(b->'rooms') and (a->'stages')=(b->'stages') and (a->'quotes')=(b->'quotes') and (a->'shopping')=(b->'shopping') and (a->'defects')=(b->'defects') and (a->'photos')=(b->'photos') and (a->'settings')=(b->'settings');
+  assert (a->'splits') @> (b->'splits') and (a->'items') @> (b->'items') and (a->'payments') @> (b->'payments') and (a->'rooms')=(b->'rooms') and (a->'stages')=(b->'stages') and (a->'quotes')=(b->'quotes') and (a->'shopping')=(b->'shopping') and (a->'defects')=(b->'defects') and (a->'photos')=(b->'photos') and (a->'photo_categories')=(b->'photo_categories') and (a->'settings')=(b->'settings');
   for i in 1..9 loop perform private.make_backup(); end loop; assert (select count(*) from public.backups)=8;
 end $$;
 \o

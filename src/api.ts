@@ -14,6 +14,9 @@ export interface Api {
   saveQuote(q: Quote, isNew: boolean): Promise<void>
   removeDefect(id: string): Promise<void>
   addPhoto(owner: PhotoOwner, photo: Blob): Promise<void>
+  updatePhoto(id: string, owner: PhotoOwner): Promise<void>
+  /** Układa zdjęcia w folderach Cloudinary. */
+  placePhotos(): Promise<void>
   photoUrls(ids: string[]): Promise<Record<string, PhotoUrl>>
   removePhoto(id: string): Promise<void>
 }
@@ -41,6 +44,7 @@ export function supabaseApi(sb: SupabaseClient): Api {
   }
   const cache: Record<string, PhotoUrl> = {}
   const dropPhotos = async (col: 'document_id' | 'defect_id', id: string) => { for (const p of ok(await sb.from('photos').select('id').eq(col, id)) ?? []) await photos({ action: 'delete', id: p.id }) }
+  const place = async () => { for (let left = 1, n = 0; left > 0 && n < 20; n++) left = (await photos({ action: 'place' })).left }
   return {
     async load() {
       const d = ok(await sb.rpc('load_all')) as Data
@@ -57,18 +61,24 @@ export function supabaseApi(sb: SupabaseClient): Api {
       if (isNew) return void ok(await sb.from('quotes').insert(q))
       if (!ok(await sb.from('quotes').update(q).eq('id', q.id).eq('updated_at', updated_at).select('id'))?.length) throw new Error('CONFLICT')
     },
-    async upsert(t, row) { ok(await sb.from(t).upsert(row)) },
+    async upsert(t, row) {
+      ok(await sb.from(t).upsert(row))
+      // Wpis jest już zapisany. Nieudane przeniesienie powtórzy się przy otwarciu galerii.
+      if (t === 'rooms' || t === 'photo_categories' || t === 'defects') await place().catch(() => {})
+    },
+    async updatePhoto(id, owner) { ok(await sb.from('photos').update(owner).eq('id', id)); await place().catch(() => {}) },
+    placePhotos: place,
     async remove(t, id) { ok(await sb.from(t).delete().eq('id', id)) },
     async mergeCategory(from_id, to_id) { ok(await sb.rpc('merge_category', { from_id, to_id })) },
     async saveSettings(p) { ok(await sb.from('settings').update(p).eq('id', 1)) },
     async addPhoto(owner, blob) {
-      const { url, fields } = await photos({ action: 'sign' })
+      const { url, fields } = await photos({ action: 'sign', owner })
       const form = new FormData()
       for (const k in fields) form.set(k, String(fields[k]))
       form.set('file', blob)
       const res = await fetch(url, { method: 'POST', body: form })
       if (!res.ok) throw new Error('Cloudinary nie przyjęło zdjęcia. Spróbuj ponownie.')
-      ok(await sb.from('photos').insert({ ...owner, public_id: fields.public_id }))
+      ok(await sb.from('photos').insert({ ...owner, public_id: fields.public_id, folder: fields.asset_folder ?? null }))
     },
     async photoUrls(ids) {
       const miss = ids.filter((i) => !cache[i])

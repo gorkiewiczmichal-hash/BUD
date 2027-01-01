@@ -3,7 +3,7 @@ import { allocate, applyFilters, docTotals, groupRows, parseMoney, sum, summary,
 import { demoData } from './demo'
 import type { Data } from './types'
 
-const base = (o: Partial<Data>): Data => ({ version: 2, settings: { id: 1, total_budget: 1000, reserve_pct: 10, last_download_at: null }, members: [], rooms: [], stages: [], categories: [], contractors: [], documents: [], items: [], splits: [], payments: [], shopping: [], quotes: [], defects: [], photos: [], ...o })
+const base = (o: Partial<Data>): Data => ({ version: 2, settings: { id: 1, total_budget: 1000, reserve_pct: 10, last_download_at: null }, members: [], rooms: [], stages: [], categories: [], contractors: [], documents: [], items: [], splits: [], payments: [], shopping: [], quotes: [], defects: [], photo_categories: [], photos: [], ...o })
 const doc = (id: string, type: any) => ({ id, type, number: '', doc_date: '2027-01-01', contractor_id: null, refund_of: null, notes: '', created_by: null, created_at: '', updated_at: '' })
 const item = (id: string, document_id: string, o: any) => ({ id, document_id, sort: 0, description: id, quantity: null, unit: '', budget: null, offer: null, amount: null, vat_rate: null, kind: 'material' as const, category_id: null, stage_id: null, split_mode: 'single' as const, ...o })
 const pay = (document_id: string, amount: number, paid = true) => ({ id: document_id + amount, document_id, amount, due_date: null, paid_date: paid ? '2027-01-01' : null, note: '' })

@@ -22,6 +22,7 @@ export function demoData(): Data {
       { id: 'mark', name: 'Market budowlany', kind: 'sklep', phone: '', notes: '' },
       { id: 'plyt', name: 'Salon płytek', kind: 'sklep', phone: '555 010 404', notes: '' }],
     documents: [], items: [], splits: [], payments: [], photos: [],
+    photo_categories: ['Instalacja elektryczna', 'Hydraulika', 'Gaz', 'Rekuperacja'].map((name, i) => ({ id: 'p' + i, name, sort: i + 1 })),
     shopping: [
       { id: 'b1', name: 'Drzwi wewnętrzne', quantity: '7 szt.', room_id: null, stage_id: 's9', need_by: null, lead_days: 56, status: 'do_kupienia', notes: 'Wymiary po podłogach' },
       { id: 'b2', name: 'Odpływ liniowy', quantity: '1 szt.', room_id: 'lazg', stage_id: 's4', need_by: null, lead_days: 14, status: 'zamowione', notes: '' },
@@ -67,7 +68,7 @@ export function demoApi(): Api {
   }
   return {
     demo: true,
-    load: async () => { for (const t of ['rooms', 'stages', 'categories'] as const) (d[t] as { sort: number }[]).sort((a, b) => a.sort - b.sort); return structuredClone(d) },
+    load: async () => { for (const t of ['rooms', 'stages', 'categories', 'photo_categories'] as const) (d[t] as { sort: number }[]).sort((a, b) => a.sort - b.sort); return structuredClone(d) },
     async saveDoc(s: SaveDoc) {
       const old = d.documents.find((x) => x.id === s.id), { items, payments, ...head } = s
       const now = new Date().toISOString()
@@ -80,7 +81,7 @@ export function demoApi(): Api {
     async removeDoc(id) { drop(id); d.photos = d.photos.filter((p) => p.document_id !== id); d.documents = d.documents.filter((x) => x.id !== id) },
     async upsert(t, row) { const a = d[t] as { id: string }[], i = a.findIndex((x) => x.id === row.id); if (i < 0) a.push(row as never); else a[i] = { ...a[i], ...row } as never },
     async remove(t, id) {
-      const used = t === 'rooms' ? [...d.splits, ...d.shopping, ...d.defects, ...d.photos].some((s) => s.room_id === id) : t === 'shopping' || t === 'quotes' || t === 'defects' ? false : t === 'contractors' ? d.documents.some((x) => x.contractor_id === id) : d.items.some((i) => (t === 'stages' ? i.stage_id : i.category_id) === id)
+      const used = t === 'rooms' ? [...d.splits, ...d.shopping, ...d.defects, ...d.photos].some((s) => s.room_id === id) : t === 'photo_categories' ? d.photos.some((p) => p.category_id === id) : t === 'shopping' || t === 'quotes' || t === 'defects' ? false : t === 'contractors' ? d.documents.some((x) => x.contractor_id === id) : d.items.some((i) => (t === 'stages' ? i.stage_id : i.category_id) === id)
       if (used) throw Object.assign(new Error('fk'), { code: '23503' })
       d[t] = (d[t] as { id: string }[]).filter((x) => x.id !== id) as never
     },
@@ -88,7 +89,9 @@ export function demoApi(): Api {
     async saveSettings(p) { Object.assign(d.settings, p) },
     async removeDefect(id) { d.defects = d.defects.filter((x) => x.id !== id); d.photos = d.photos.filter((p) => p.defect_id !== id) },
     async saveQuote(q, isNew) { const now = new Date().toISOString(), row = { ...q, updated_at: now }; d.quotes = isNew ? [{ ...row, created_at: now }, ...d.quotes] : d.quotes.map((x) => (x.id === q.id ? row : x)) },
-    async addPhoto(owner, blob) { const id = crypto.randomUUID(); urls.set(id, URL.createObjectURL(blob)); d.photos.push({ id, document_id: null, defect_id: null, room_id: null, stage_id: null, wall: '', caption: '', ...owner, public_id: id, created_at: new Date().toISOString() }) },
+    async addPhoto(owner, blob) { const id = crypto.randomUUID(); urls.set(id, URL.createObjectURL(blob)); d.photos.push({ id, document_id: null, defect_id: null, room_id: null, stage_id: null, wall: '', caption: '', category_id: null, folder: null, ...owner, public_id: id, created_at: new Date().toISOString() }) },
+    async updatePhoto(id, o) { d.photos = d.photos.map((p) => (p.id === id ? { ...p, ...o } : p)) },
+    async placePhotos() {},
     async photoUrls(ids) { return Object.fromEntries(ids.map((i) => [i, { thumb: urls.get(i)!, full: urls.get(i)! }])) },
     async removePhoto(id) { d.photos = d.photos.filter((p) => p.id !== id) },
   }

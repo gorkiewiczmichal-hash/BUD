@@ -19,7 +19,13 @@ export default {
     const timestamp = Math.floor(Date.now() / 1000)
 
     if (body?.action === 'sign') {
-      const params = { public_id: `wykanczanie/${crypto.randomUUID()}`, timestamp, type: 'authenticated' }
+      const params: Record<string, string | number> = { public_id: `wykanczanie/${crypto.randomUUID()}`, timestamp, type: 'authenticated' }
+      if (body.owner) {
+        const o = body.owner
+        const { data, error } = await ctx.supabase.rpc('photo_folder', { document_id: o.document_id ?? null, defect_id: o.defect_id ?? null, room_id: o.room_id ?? null, category_id: o.category_id ?? null })
+        if (error || !data) return bad('Nie udało się ustalić folderu', 500)
+        params.asset_folder = data
+      }
       return Response.json({
         url: `https://api.cloudinary.com/v1_1/${cloud}/image/upload`,
         fields: { ...params, api_key: key, signature: await signParams(params, secret) },
@@ -37,6 +43,23 @@ export default {
         }
       }
       return Response.json({ urls })
+    }
+
+    // Przenosi w Cloudinary zdjęcia, których folder nie pasuje już do pomieszczenia lub kategorii.
+    if (body?.action === 'place') {
+      const { data, error } = await ctx.supabase.rpc('photos_to_move')
+      if (error) return bad('Nie udało się odczytać zdjęć', 500)
+      const moved = await Promise.all(data.slice(0, 20).map(async (p: { id: string; public_id: string; target: string }) => {
+        const res = await fetch(`https://api.cloudinary.com/v1_1/${cloud}/resources/image/authenticated/${p.public_id}`, {
+          method: 'POST', headers: { authorization: 'Basic ' + btoa(`${key}:${secret}`) }, body: new URLSearchParams({ asset_folder: p.target }),
+        })
+        await res.body?.cancel()
+        // 404: zdjęcie skasowano wprost w Cloudinary, nie ma czego przenosić.
+        if (!res.ok && res.status !== 404) { console.error('Cloudinary folder', res.status); return false }
+        return !(await ctx.supabase.from('photos').update({ folder: p.target }).eq('id', p.id)).error
+      }))
+      if (moved.includes(false)) return bad('Cloudinary nie przeniosło zdjęć', 502)
+      return Response.json({ left: data.length - moved.length })
     }
 
     if (body?.action === 'delete' && typeof body.id === 'string') {

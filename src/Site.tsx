@@ -11,9 +11,9 @@ function useUrls(api: Api, photos: Photo[]) {
   useEffect(() => { if (key) api.photoUrls(key.split(',')).then((u) => { setUrls(u); setErr('') }, (e) => setErr(errorText(e))) }, [key])
   return [urls, err] as const
 }
-type Pick = { file: File; url: string }
-const pick = (l: FileList | null): Pick[] => [...(l ?? [])].map((file) => ({ file, url: URL.createObjectURL(file) }))
-const AddPhoto = ({ onPick, disabled }: { onPick: (f: Pick[]) => void; disabled: boolean }) => <label className="addphoto"><Plus /> Zdjęcie<input type="file" accept="image/*" multiple disabled={disabled} onChange={(e) => { onPick(pick(e.target.files)); e.target.value = '' }} /></label>
+type Picked = { file: File; url: string }
+const pick = (l: FileList | null): Picked[] => [...(l ?? [])].map((file) => ({ file, url: URL.createObjectURL(file) }))
+const AddPhoto = ({ onPick, disabled }: { onPick: (f: Picked[]) => void; disabled: boolean }) => <label className="addphoto"><Plus /> Zdjęcie<input type="file" accept="image/*" multiple disabled={disabled} onChange={(e) => { onPick(pick(e.target.files)); e.target.value = '' }} /></label>
 
 export function Defects(p: P) {
   const { api, data } = p, now = today(), [edit, setEdit] = useState<{ d: Defect; isNew: boolean } | null>(null), [who, setWho] = useState('')
@@ -31,7 +31,7 @@ export function Defects(p: P) {
 }
 
 function DefectDialog({ api, data, reload, d, isNew, onClose }: P & { d: Defect; isNew: boolean; onClose: () => void }) {
-  const [v, setV] = useState(d), [files, setFiles] = useState<Pick[]>([]), [err, setErr] = useState(''), [busy, setBusy] = useState(''), [ask, setAsk] = useState(false)
+  const [v, setV] = useState(d), [files, setFiles] = useState<Picked[]>([]), [err, setErr] = useState(''), [busy, setBusy] = useState(''), [ask, setAsk] = useState(false)
   const photos = data.photos.filter((x) => x.defect_id === d.id), [urls, uerr] = useUrls(api, photos)
   async function save() {
     if (!v.description.trim()) return setErr('Opisz usterkę.')
@@ -58,40 +58,75 @@ function DefectDialog({ api, data, reload, d, isNew, onClose }: P & { d: Defect;
   </Dialog>
 }
 
+type Info = { room: string; category: string; stage: string; wall: string; caption: string }
+const owner = (v: Info) => ({ room_id: v.room || null, category_id: v.category || null, stage_id: v.stage || null, wall: v.wall.trim(), caption: v.caption.trim() })
+const InfoFields = ({ data, v, setV }: { data: P['data']; v: Info; setV: (v: Info) => void }) => <div className="grid sep">
+  <Field label="Pomieszczenie"><select id="p-room" value={v.room} onChange={(e) => setV({ ...v, room: e.target.value })}><option value="">Cały dom</option>{data.rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></Field>
+  <Field label="Kategoria"><select id="p-cat" value={v.category} onChange={(e) => setV({ ...v, category: e.target.value })}><option value="">Bez kategorii</option>{data.photo_categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+  <Field label="Ściana lub miejsce"><input id="p-wall" placeholder="np. z oknem, podłoga" value={v.wall} onChange={(e) => setV({ ...v, wall: e.target.value })} /></Field>
+  <Field label="Etap"><select id="p-stage" value={v.stage} onChange={(e) => setV({ ...v, stage: e.target.value })}><option value="">Nie wybrano</option>{data.stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
+  <Field label="Wymiary i opis" wide><textarea id="p-cap" rows={3} placeholder="np. przewód 30 cm od narożnika, 110 cm od podłogi" value={v.caption} onChange={(e) => setV({ ...v, caption: e.target.value })} /></Field></div>
+
 export function Gallery({ api, data, reload }: P) {
-  const [room, setRoom] = useState('*'), [add, setAdd] = useState(false), [view, setView] = useState<string | null>(null)
-  const all = data.photos.filter((x) => !x.document_id && !x.defect_id), list = all.filter((x) => room === '*' || (x.room_id ?? '') === room).sort((a, b) => b.created_at.localeCompare(a.created_at))
-  const [urls, err] = useUrls(api, list), name = (x: Photo) => data.rooms.find((r) => r.id === x.room_id)?.name ?? 'Cały dom', cur = all.find((x) => x.id === view)
+  const [room, setRoom] = useState('*'), [cat, setCat] = useState('*'), [add, setAdd] = useState<Info | null>(null), [names, setNames] = useState(false), [view, setView] = useState<string | null>(null), [moveErr, setMoveErr] = useState('')
+  const all = data.photos.filter((x) => !x.document_id && !x.defect_id)
+  const list = all.filter((x) => (room === '*' || (x.room_id ?? '') === room) && (cat === '*' || (x.category_id ?? '') === cat)).sort((a, b) => b.created_at.localeCompare(a.created_at))
+  const [urls, err] = useUrls(api, list), cur = all.find((x) => x.id === view)
+  // Starsze zdjęcia i zmienione nazwy trafiają do właściwych folderów przy otwarciu galerii.
+  useEffect(() => { if (data.photos.length) api.placePhotos().catch((e) => setMoveErr('Zdjęcia są widoczne, ale nie udało się ułożyć folderów w Cloudinary. ' + errorText(e))) }, [])
+  const rooms = [...data.rooms.map((r) => ({ id: r.id, name: r.name })), { id: '', name: 'Cały dom' }], cats = [...data.photo_categories, { id: '', name: 'Bez kategorii' }]
+  const start = (r: string, c: string) => setAdd({ room: r, category: c, stage: '', wall: '', caption: '' })
   return <>
-    <div className="row"><button className="primary" onClick={() => setAdd(true)}><Plus /> Dodaj zdjęcia</button>
-      <select id="g-room" aria-label="Pomieszczenie" style={{ width: 'auto' }} value={room} onChange={(e) => setRoom(e.target.value)}><option value="*">Wszystkie pomieszczenia</option><option value="">Cały dom</option>{data.rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></div>
-    {err && <p className="error" role="alert">{err}</p>}
-    {list.length ? <div className="gallery">{list.map((x) => <button key={x.id} onClick={() => setView(x.id)}>{urls[x.id] ? <img src={urls[x.id].thumb} loading="lazy" alt={`${name(x)} ${x.wall}`} /> : <span className="ph" />}<b>{name(x)}</b><small>{[x.wall, x.caption].filter(Boolean).join(' · ')}</small></button>)}</div>
-      : <p className="empty">{all.length ? 'W tym pomieszczeniu nie ma jeszcze zdjęć.' : 'Zanim ekipa położy tynk, wylewkę lub płyty, sfotografuj każdą ścianę z miarką w kadrze. Później sprawdzisz, gdzie nie wiercić.'}</p>}
-    {add && <PhotoDialog api={api} data={data} reload={reload} room={room === '*' ? '' : room} onClose={() => setAdd(false)} />}
-    {cur && <Dialog title={name(cur)} onClose={() => setView(null)} foot={<Remove api={api} reload={reload} id={cur.id} done={() => setView(null)} />}>
-      {urls[cur.id] && <a href={urls[cur.id].full} target="_blank" rel="noreferrer"><img className="large" src={urls[cur.id].full} alt={cur.caption || name(cur)} /></a>}
-      <p>{[cur.wall, data.stages.find((s) => s.id === cur.stage_id)?.name, new Date(cur.created_at).toLocaleDateString('pl')].filter(Boolean).join(' · ')}</p>{cur.caption && <p className="notes">{cur.caption}</p>}</Dialog>}
+    <div className="row"><button className="primary" onClick={() => start(room === '*' ? '' : room, cat === '*' ? '' : cat)}><Plus /> Dodaj zdjęcia</button><button onClick={() => setNames(true)}>Kategorie zdjęć</button></div>
+    <div className="row"><select id="g-room" aria-label="Pomieszczenie" style={{ width: 'auto' }} value={room} onChange={(e) => setRoom(e.target.value)}><option value="*">Wszystkie pomieszczenia</option>{rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
+      <select id="g-cat" aria-label="Kategoria" style={{ width: 'auto' }} value={cat} onChange={(e) => setCat(e.target.value)}><option value="*">Wszystkie kategorie</option>{cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+    {(err || moveErr) && <p className="error" role="alert">{err || moveErr}</p>}
+    {!list.length && <p className="empty">{all.length ? 'Nie ma zdjęć dla tego wyboru.' : 'Zanim ekipa położy tynk, wylewkę lub płyty, sfotografuj każdą ścianę z miarką w kadrze. Później sprawdzisz, gdzie nie wiercić.'}</p>}
+    {rooms.map((r) => { const inRoom = list.filter((x) => (x.room_id ?? '') === r.id); return !!inRoom.length && <section key={r.id}><h2>{r.name}</h2>
+      {cats.map((c) => { const a = inRoom.filter((x) => (x.category_id ?? '') === c.id); return !!a.length && <div key={c.id} className="photogroup"><h3>{c.name} <small>{a.length}</small></h3>
+        <div className="gallery">{a.map((x) => <button key={x.id} onClick={() => setView(x.id)}>{urls[x.id] ? <img src={urls[x.id].thumb} loading="lazy" alt={`${r.name}, ${c.name} ${x.wall}`} /> : <span className="ph" />}{(x.wall || x.caption) && <small>{[x.wall, x.caption].filter(Boolean).join(' · ')}</small>}</button>)}</div></div> })}</section> })}
+    {add && <PhotoDialog api={api} data={data} reload={reload} start={add} onClose={() => setAdd(null)} />}
+    {cur && <ViewDialog key={cur.id} api={api} data={data} reload={reload} x={cur} url={urls[cur.id]} onClose={() => setView(null)} />}
+    {names && <CatsDialog api={api} data={data} reload={reload} onClose={() => setNames(false)} />}
   </>
 }
-function Remove({ api, reload, id, done }: { api: Api; reload: () => Promise<void>; id: string; done: () => void }) {
-  const [ask, setAsk] = useState(false), [err, setErr] = useState('')
-  return <><button className={ask ? 'danger' : 'quiet'} onClick={async () => { if (!ask) return setAsk(true); try { await api.removePhoto(id); await reload(); done() } catch (e) { setErr(errorText(e)) } }}>{ask ? 'Na pewno usuń' : 'Usuń zdjęcie'}</button><span className="over">{err}</span></>
+type Sub = Pick<P, 'api' | 'data' | 'reload'> & { onClose: () => void }
+
+function ViewDialog({ api, data, reload, x, url, onClose }: Sub & { x: Photo; url?: PhotoUrl }) {
+  const [v, setV] = useState<Info>({ room: x.room_id ?? '', category: x.category_id ?? '', stage: x.stage_id ?? '', wall: x.wall, caption: x.caption }), [ask, setAsk] = useState(false), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  const run = async (f: () => Promise<void>) => { setBusy(true); try { await f(); await reload(); onClose() } catch (e) { setErr(errorText(e)); setBusy(false) } }
+  return <Dialog title={data.rooms.find((r) => r.id === x.room_id)?.name ?? 'Cały dom'} onClose={onClose} foot={<><button className={ask ? 'danger' : 'quiet'} disabled={busy} onClick={() => (ask ? run(() => api.removePhoto(x.id)) : setAsk(true))}>{ask ? 'Na pewno usuń' : 'Usuń zdjęcie'}</button><span className="grow" /><button className="primary" disabled={busy} onClick={() => run(() => api.updatePhoto(x.id, owner(v)))}>{busy ? 'Zapisuję…' : 'Zapisz'}</button></>}>
+    {err && <p className="error" role="alert">{err}</p>}
+    {url && <a href={url.full} target="_blank" rel="noreferrer"><img className="large" src={url.full} alt={x.caption || 'Zdjęcie instalacji'} /></a>}
+    <p className="hint">Dodane {new Date(x.created_at).toLocaleDateString('pl')}</p><InfoFields data={data} v={v} setV={setV} />
+  </Dialog>
 }
-function PhotoDialog({ api, data, reload, room, onClose }: { api: Api; data: P['data']; reload: () => Promise<void>; room: string; onClose: () => void }) {
-  const [v, setV] = useState({ room, stage: '', wall: '', caption: '' }), [files, setFiles] = useState<Pick[]>([]), [err, setErr] = useState(''), [busy, setBusy] = useState('')
+
+function CatsDialog({ api, data, reload, onClose }: Sub) {
+  const [names, setNames] = useState<Record<string, string>>({}), [fresh, setFresh] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  const list = data.photo_categories, n = (s: string) => s.trim().toLocaleLowerCase('pl')
+  const run = async (f: () => Promise<void>) => { setBusy(true); setErr(''); try { await f(); await reload() } catch (e) { setErr(errorText(e)) } setBusy(false) }
+  const free = (name: string, id = '') => { if (!name.trim()) setErr('Wpisz nazwę kategorii.'); else if (list.some((c) => c.id !== id && n(c.name) === n(name))) setErr('Taka kategoria już istnieje.'); else return true; return false }
+  return <Dialog title="Kategorie zdjęć" onClose={onClose} foot={<><span className="grow" /><button onClick={onClose}>Gotowe</button></>}>
+    {err && <p className="error" role="alert">{err}</p>}
+    <p className="hint">Zmiana nazwy kategorii przenosi też jej zdjęcia w Cloudinary. Usunąć można tylko pustą kategorię.</p>
+    {list.map((c) => { const val = names[c.id] ?? c.name; return <form className="names" key={c.id} onSubmit={(e) => { e.preventDefault(); if (free(val, c.id)) run(() => api.upsert('photo_categories', { ...c, name: val.trim() })) }}><input className="grow" aria-label={`Nazwa: ${c.name}`} value={val} onChange={(e) => setNames({ ...names, [c.id]: e.target.value })} />
+      {val !== c.name ? <button disabled={busy}>Zapisz</button> : <button type="button" className="icon" aria-label={`Usuń: ${c.name}`} disabled={busy} onClick={() => run(() => api.remove('photo_categories', c.id))}><X /></button>}</form> })}
+    <form className="names sep" onSubmit={(e) => { e.preventDefault(); if (free(fresh)) run(async () => { await api.upsert('photo_categories', { id: crypto.randomUUID(), name: fresh.trim(), sort: Math.max(0, ...list.map((c) => c.sort)) + 1 }); setFresh('') }) }}><input id="pc-new" className="grow" aria-label="Nowa kategoria" placeholder="Nowa kategoria, np. Alarm" value={fresh} onChange={(e) => setFresh(e.target.value)} /><button disabled={busy}><Plus /> Dodaj</button></form>
+  </Dialog>
+}
+
+function PhotoDialog({ api, data, reload, start, onClose }: Sub & { start: Info }) {
+  const [v, setV] = useState(start), [files, setFiles] = useState<Picked[]>([]), [err, setErr] = useState(''), [busy, setBusy] = useState('')
   async function save() {
     if (!files.length) return setErr('Wybierz co najmniej jedno zdjęcie.')
     setErr('')
-    try { for (const [n, f] of files.entries()) { setBusy(`Wysyłam ${n + 1} z ${files.length}…`); await api.addPhoto({ room_id: v.room || null, stage_id: v.stage || null, wall: v.wall.trim(), caption: v.caption.trim() }, await shrink(f.file)); setFiles((o) => o.filter((x) => x !== f)) } await reload(); onClose() }
+    try { for (const [n, f] of files.entries()) { setBusy(`Wysyłam ${n + 1} z ${files.length}…`); await api.addPhoto(owner(v), await shrink(f.file)); setFiles((o) => o.filter((x) => x !== f)) } await reload(); onClose() }
     catch (e) { setErr('Nie wszystkie zdjęcia się zapisały. ' + errorText(e)); setBusy(''); reload().catch(() => {}) }
   }
   return <Dialog title="Zdjęcia instalacji" onClose={onClose} foot={<><span className="grow" /><button className="primary" disabled={!!busy} onClick={save}>{busy || 'Zapisz'}</button></>}>
     {err && <p className="error" role="alert">{err}</p>}
     <div className="photos">{files.map((f) => <figure key={f.url}><img src={f.url} alt={f.file.name} /><button className="icon" aria-label="Usuń zdjęcie" disabled={!!busy} onClick={() => setFiles(files.filter((x) => x !== f))}><X /></button></figure>)}<AddPhoto disabled={!!busy} onPick={(f) => setFiles([...files, ...f])} /></div>
-    <div className="grid sep"><Field label="Pomieszczenie"><select id="p-room" value={v.room} onChange={(e) => setV({ ...v, room: e.target.value })}><option value="">Cały dom</option>{data.rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></Field>
-      <Field label="Ściana lub miejsce"><input id="p-wall" placeholder="np. z oknem, podłoga" value={v.wall} onChange={(e) => setV({ ...v, wall: e.target.value })} /></Field>
-      <Field label="Etap"><select id="p-stage" value={v.stage} onChange={(e) => setV({ ...v, stage: e.target.value })}><option value="">Nie wybrano</option>{data.stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
-      <Field label="Wymiary i opis" wide><textarea id="p-cap" rows={3} placeholder="np. przewód 30 cm od narożnika, 110 cm od podłogi" value={v.caption} onChange={(e) => setV({ ...v, caption: e.target.value })} /></Field></div>
+    <InfoFields data={data} v={v} setV={setV} />
   </Dialog>
 }
