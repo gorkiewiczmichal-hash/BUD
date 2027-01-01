@@ -4,7 +4,7 @@ import type { P } from './App'
 import { errorText, shrink, type Api, type PhotoUrl } from './api'
 import { today } from './form'
 import { DEFECT, type Defect, type DefectStatus, type Photo } from './types'
-import { day, Dialog, Field, Plus, X } from './ui'
+import { day, Dialog, Field, Folder, Plus, X } from './ui'
 
 function useUrls(api: Api, photos: Photo[]) {
   const [urls, setUrls] = useState<Record<string, PhotoUrl>>({}), [err, setErr] = useState(''), key = photos.map((p) => p.id).join()
@@ -67,24 +67,32 @@ const InfoFields = ({ data, v, setV }: { data: P['data']; v: Info; setV: (v: Inf
   <Field label="Etap"><select id="p-stage" value={v.stage} onChange={(e) => setV({ ...v, stage: e.target.value })}><option value="">Nie wybrano</option>{data.stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
   <Field label="Wymiary i opis" wide><textarea id="p-cap" rows={3} placeholder="np. przewód 30 cm od narożnika, 110 cm od podłogi" value={v.caption} onChange={(e) => setV({ ...v, caption: e.target.value })} /></Field></div>
 
+// Folder jest w adresie (#instalacje/pomieszczenie/kategoria), więc działa też „wstecz” w telefonie. „-” to brak pomieszczenia lub kategorii.
+const pathOf = () => location.hash.slice(1).split('/').slice(1, 3)
+const to = (...ids: string[]) => ['#instalacje', ...ids.map((i) => i || '-')].join('/')
+
 export function Gallery({ api, data, reload }: P) {
-  const [room, setRoom] = useState('*'), [cat, setCat] = useState('*'), [add, setAdd] = useState<Info | null>(null), [names, setNames] = useState(false), [view, setView] = useState<string | null>(null), [moveErr, setMoveErr] = useState('')
-  const all = data.photos.filter((x) => !x.document_id && !x.defect_id)
-  const list = all.filter((x) => (room === '*' || (x.room_id ?? '') === room) && (cat === '*' || (x.category_id ?? '') === cat)).sort((a, b) => b.created_at.localeCompare(a.created_at))
-  const [urls, err] = useUrls(api, list), cur = all.find((x) => x.id === view)
+  const [path, setPath] = useState(pathOf), [add, setAdd] = useState<Info | null>(null), [names, setNames] = useState(false), [view, setView] = useState<string | null>(null), [moveErr, setMoveErr] = useState('')
+  useEffect(() => { const f = () => setPath(pathOf()); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) }, [])
   // Starsze zdjęcia i zmienione nazwy trafiają do właściwych folderów przy otwarciu galerii.
   useEffect(() => { if (data.photos.length) api.placePhotos().catch((e) => setMoveErr('Zdjęcia są widoczne, ale nie udało się ułożyć folderów w Cloudinary. ' + errorText(e))) }, [])
+  const all = data.photos.filter((x) => !x.document_id && !x.defect_id).sort((a, b) => b.created_at.localeCompare(a.created_at))
   const rooms = [...data.rooms.map((r) => ({ id: r.id, name: r.name })), { id: '', name: 'Cały dom' }], cats = [...data.photo_categories, { id: '', name: 'Bez kategorii' }]
-  const start = (r: string, c: string) => setAdd({ room: r, category: c, stage: '', wall: '', caption: '' })
+  const find = (l: { id: string; name: string }[], id?: string) => id == null ? undefined : l.find((x) => x.id === (id === '-' ? '' : id))
+  const room = find(rooms, path[0]), cat = room && find(cats, path[1])
+  const inRoom = all.filter((x) => room && (x.room_id ?? '') === room.id), shown = cat ? inRoom.filter((x) => (x.category_id ?? '') === cat.id) : []
+  const folders = cat ? [] : room
+    ? cats.map((c) => ({ ...c, href: to(room.id, c.id), photos: inRoom.filter((x) => (x.category_id ?? '') === c.id) })).filter((f) => f.id || f.photos.length)
+    : rooms.map((r) => ({ ...r, href: to(r.id), photos: all.filter((x) => (x.room_id ?? '') === r.id) }))
+  const [urls, err] = useUrls(api, cat ? shown : folders.flatMap((f) => f.photos.slice(0, 1))), cur = all.find((x) => x.id === view)
   return <>
-    <div className="row"><button className="primary" onClick={() => start(room === '*' ? '' : room, cat === '*' ? '' : cat)}><Plus /> Dodaj zdjęcia</button><button onClick={() => setNames(true)}>Kategorie zdjęć</button></div>
-    <div className="row"><select id="g-room" aria-label="Pomieszczenie" style={{ width: 'auto' }} value={room} onChange={(e) => setRoom(e.target.value)}><option value="*">Wszystkie pomieszczenia</option>{rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
-      <select id="g-cat" aria-label="Kategoria" style={{ width: 'auto' }} value={cat} onChange={(e) => setCat(e.target.value)}><option value="*">Wszystkie kategorie</option>{cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+    <div className="row"><button className="primary" onClick={() => setAdd({ room: room?.id ?? '', category: cat?.id ?? '', stage: '', wall: '', caption: '' })}><Plus /> Dodaj zdjęcia</button>{!cat && <button onClick={() => setNames(true)}>Kategorie zdjęć</button>}</div>
+    {room && <nav className="crumbs" aria-label="Folder"><a href={to()}>Wszystkie</a><span aria-hidden="true">/</span>{cat ? <><a href={to(room.id)}>{room.name}</a><span aria-hidden="true">/</span><b aria-current="page">{cat.name}</b></> : <b aria-current="page">{room.name}</b>}</nav>}
     {(err || moveErr) && <p className="error" role="alert">{err || moveErr}</p>}
-    {!list.length && <p className="empty">{all.length ? 'Nie ma zdjęć dla tego wyboru.' : 'Zanim ekipa położy tynk, wylewkę lub płyty, sfotografuj każdą ścianę z miarką w kadrze. Później sprawdzisz, gdzie nie wiercić.'}</p>}
-    {rooms.map((r) => { const inRoom = list.filter((x) => (x.room_id ?? '') === r.id); return !!inRoom.length && <section key={r.id}><h2>{r.name}</h2>
-      {cats.map((c) => { const a = inRoom.filter((x) => (x.category_id ?? '') === c.id); return !!a.length && <div key={c.id} className="photogroup"><h3>{c.name} <small>{a.length}</small></h3>
-        <div className="gallery">{a.map((x) => <button key={x.id} onClick={() => setView(x.id)}>{urls[x.id] ? <img src={urls[x.id].thumb} loading="lazy" alt={`${r.name}, ${c.name} ${x.wall}`} /> : <span className="ph" />}{(x.wall || x.caption) && <small>{[x.wall, x.caption].filter(Boolean).join(' · ')}</small>}</button>)}</div></div> })}</section> })}
+    {!all.length && !room && <p className="empty">Zanim ekipa położy tynk, wylewkę lub płyty, sfotografuj każdą ścianę z miarką w kadrze. Później sprawdzisz, gdzie nie wiercić.</p>}
+    {!cat && <div className="folders">{folders.map((f) => { const c = f.photos[0]; return <a key={f.id} href={f.href} className={c ? '' : 'none'}><span className="cover">{c && urls[c.id] ? <img src={urls[c.id].thumb} alt="" /> : <Folder />}</span><b>{f.name}</b><small>{c ? `zdjęcia: ${f.photos.length}` : 'pusty'}</small></a> })}</div>}
+    {cat && (shown.length ? <div className="gallery">{shown.map((x) => <button key={x.id} onClick={() => setView(x.id)}>{urls[x.id] ? <img src={urls[x.id].thumb} loading="lazy" alt={`${room!.name}, ${cat.name} ${x.wall}`} /> : <span className="ph" />}{(x.wall || x.caption) && <small>{[x.wall, x.caption].filter(Boolean).join(' · ')}</small>}</button>)}</div>
+      : <p className="empty">Ten folder jest pusty. Zdjęcia dodane tutaj od razu trafią do tego pomieszczenia i kategorii.</p>)}
     {add && <PhotoDialog api={api} data={data} reload={reload} start={add} onClose={() => setAdd(null)} />}
     {cur && <ViewDialog key={cur.id} api={api} data={data} reload={reload} x={cur} url={urls[cur.id]} onClose={() => setView(null)} />}
     {names && <CatsDialog api={api} data={data} reload={reload} onClose={() => setNames(false)} />}

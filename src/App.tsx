@@ -19,7 +19,7 @@ const TABS = [['pulpit', 'Pulpit', HomeI], ['koszty', 'Koszty', ListI], ['pokoje
 const EXTRA = [['ekipy', 'Ekipy'], ['harmonogram', 'Harmonogram'], ['zakupy', 'Zakupy'], ['oferty', 'Oferty'], ['usterki', 'Usterki'], ['instalacje', 'Instalacje']] as const
 const TITLES: Record<string, string> = { ...Object.fromEntries([...TABS, ...EXTRA].map((t) => [t[0], t[1]])), ustawienia: 'Ustawienia', kategorie: 'Kategorie', instalacje: 'Zdjęcia instalacji', oferty: 'Porównanie ofert' }
 type Tab = (typeof TABS)[number][0] | (typeof EXTRA)[number][0] | 'ustawienia' | 'kategorie'
-const tabOf = (): Tab => { const h = location.hash.slice(1); return h === 'dane' ? 'ustawienia' : h === 'kategorie' ? h : [...TABS, ...EXTRA].find((t) => t[0] === h)?.[0] ?? 'pulpit' }
+const tabOf = (): Tab => { const h = location.hash.slice(1).split('/')[0]; return h === 'dane' ? 'ustawienia' : h === 'kategorie' ? h : [...TABS, ...EXTRA].find((t) => t[0] === h)?.[0] ?? 'pulpit' }
 const floorName = (f: number) => (f < 0 ? 'Piwnica' : f === 0 ? 'Parter' : f === 1 ? 'Piętro' : `Piętro ${f}`)
 const names = (d: Data, dim: Dim): [string, string][] => dim === 'kind' ? Object.entries(KINDS) : dim === 'status' ? Object.entries(STATUSES)
   : [...(dim === 'room' ? d.rooms : dim === 'stage' ? d.stages : dim === 'category' ? d.categories : d.contractors).map((x) => [x.id, x.name] as [string, string]), ['-', dim === 'room' ? 'Cały dom' : dim === 'stage' ? 'Bez etapu' : dim === 'category' ? 'Bez kategorii' : 'Nie podano']]
