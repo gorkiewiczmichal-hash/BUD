@@ -21,6 +21,8 @@ select pg_temp.fails($$insert into public.rooms(name) values ('x')$$,'row-level 
 select pg_temp.fails($$select public.save_document(pg_temp.doc('faktura','10','10'))$$,'row-level security');
 select pg_temp.fails($$insert into public.members values ('00000000-0000-0000-0000-000000000003','x')$$,'permission denied');
 select pg_temp.fails($$select private.make_backup()$$,'permission denied');
+select pg_temp.fails($$insert into public.defects(description) values ('x')$$,'row-level security');
+select pg_temp.fails($$insert into public.quotes(name) values ('x')$$,'row-level security');
 -- niezalogowany
 set role anon; set request.jwt.claim.sub='';
 select pg_temp.fails($$select * from public.rooms$$,'permission denied');
@@ -60,13 +62,28 @@ set request.jwt.claim.sub='00000000-0000-0000-0000-000000000003';
 select public.merge_category((select id from public.categories limit 1), null);
 reset role;
 do $$ begin assert (select count(*) from public.categories)=14; end $$;
+-- wersja 2: usunięty etap znika z zależności, zdjęcie ma jednego właściciela
+set role authenticated; set request.jwt.claim.sub='00000000-0000-0000-0000-000000000002';
+do $$ declare t uuid; w uuid; q timestamptz; begin
+  select id into t from public.stages where name='Tynki'; select id into w from public.stages where name='Izolacja podłóg i ogrzewanie';
+  assert (select depends_on from public.stages where id=w)=array[t];
+  delete from public.stages where id=t; assert (select depends_on from public.stages where id=w)='{}';
+  insert into public.shopping(name,stage_id,lead_days) values ('Drzwi',w,42);
+  insert into public.defects(id,description) values ('20000000-0000-0000-0000-000000000001','Rysa');
+  insert into public.quotes(name) values ('Tynki') returning updated_at into q; update public.quotes set name='Tynki 2'; assert (select updated_at from public.quotes)>q;
+  insert into public.photos(public_id,defect_id) values ('wykanczanie/00000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001');
+  insert into public.photos(public_id,room_id,wall) values ('wykanczanie/00000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001','północna');
+end $$;
+select pg_temp.fails($$insert into public.photos(public_id,defect_id,document_id) select 'wykanczanie/00000000-0000-0000-0000-000000000003','20000000-0000-0000-0000-000000000001',id from public.documents limit 1$$,'check constraint');
+select pg_temp.fails($$delete from public.stages where name='Izolacja podłóg i ogrzewanie'$$,'foreign key');
+reset role;
 -- kopia i przywrócenie dają te same dane
 reset role;
 do $$ declare a jsonb := public.load_all(); b jsonb; begin
-  perform private.make_backup(); delete from public.documents;
+  perform private.make_backup(); delete from public.documents; delete from public.defects;
   perform private.restore_backup((select data from public.backups order by id desc limit 1)); b := public.load_all();
   assert jsonb_array_length(a->'documents')=5 and (a->'documents') @> (b->'documents') and (b->'documents') @> (a->'documents');
-  assert (a->'splits') @> (b->'splits') and (a->'items') @> (b->'items') and (a->'payments') @> (b->'payments') and (a->'rooms')=(b->'rooms') and (a->'settings')=(b->'settings');
+  assert (a->'splits') @> (b->'splits') and (a->'items') @> (b->'items') and (a->'payments') @> (b->'payments') and (a->'rooms')=(b->'rooms') and (a->'stages')=(b->'stages') and (a->'quotes')=(b->'quotes') and (a->'shopping')=(b->'shopping') and (a->'defects')=(b->'defects') and (a->'photos')=(b->'photos') and (a->'settings')=(b->'settings');
   for i in 1..9 loop perform private.make_backup(); end loop; assert (select count(*) from public.backups)=8;
 end $$;
 \o

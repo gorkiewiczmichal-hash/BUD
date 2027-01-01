@@ -32,5 +32,6 @@ export const HomeI = () => <I d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" />
 export const ListI = () => <I d="M4 6h16M4 12h16M4 18h10" />
 export const RoomI = () => <I d="M4 4h16v16H4zM4 13h8M12 4v5M12 13v3" />
 export const CrewI = () => <I d="M5 15a7 7 0 0114 0M3 15h18v3H3zM10 8.3V5h4v3.3" />
+export const MoreI = () => <I d="M4 12h2M11 12h2M18 12h2" />
 export const Gear = () => <I d="M4 7h9M17 7h3M4 17h3M11 17h9M13 5v4M7 15v4" />
 export const Chev = () => <I d="M9 6l6 6-6 6" />

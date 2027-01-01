@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { Data, SaveDoc, Settings, Table } from './types'
+import type { Data, PhotoOwner, Quote, SaveDoc, Settings, Table } from './types'
 
 export type PhotoUrl = { thumb: string; full: string }
 export interface Api {
@@ -11,7 +11,9 @@ export interface Api {
   remove(t: Table, id: string): Promise<void>
   mergeCategory(from: string, to: string | null): Promise<void>
   saveSettings(p: Partial<Settings>): Promise<void>
-  addPhoto(documentId: string, photo: Blob): Promise<void>
+  saveQuote(q: Quote, isNew: boolean): Promise<void>
+  removeDefect(id: string): Promise<void>
+  addPhoto(owner: PhotoOwner, photo: Blob): Promise<void>
   photoUrls(ids: string[]): Promise<Record<string, PhotoUrl>>
   removePhoto(id: string): Promise<void>
 }
@@ -24,7 +26,7 @@ const MESSAGES: Record<string, string> = {
 }
 export function errorText(e: unknown): string {
   const x = e as { code?: string; message?: string }
-  if (x?.code === '23503') return 'Nie można usunąć, bo są do tego przypisane koszty. Najpierw je przenieś.'
+  if (x?.code === '23503') return 'Nie można usunąć, bo są do tego przypisane koszty, zdjęcia lub inne wpisy. Najpierw je przenieś.'
   for (const k in MESSAGES) if (x?.message?.includes(k)) return MESSAGES[k]
   if (/fetch|network/i.test(x?.message ?? '')) return 'Brak połączenia. Sprawdź internet i spróbuj ponownie.'
   return x?.message || 'Coś poszło nie tak. Spróbuj ponownie.'
@@ -37,6 +39,8 @@ export function supabaseApi(sb: SupabaseClient): Api {
     if (error) throw new Error('Usługa zdjęć nie odpowiada. Spróbuj ponownie za chwilę.')
     return data
   }
+  const cache: Record<string, PhotoUrl> = {}
+  const dropPhotos = async (col: 'document_id' | 'defect_id', id: string) => { for (const p of ok(await sb.from('photos').select('id').eq(col, id)) ?? []) await photos({ action: 'delete', id: p.id }) }
   return {
     async load() {
       const d = ok(await sb.rpc('load_all')) as Data
@@ -45,23 +49,32 @@ export function supabaseApi(sb: SupabaseClient): Api {
     },
     async saveDoc(doc, expected) { ok(await sb.rpc('save_document', { doc, expected })) },
     async removeDoc(id) {
-      for (const p of ok(await sb.from('photos').select('id').eq('document_id', id)) ?? []) await photos({ action: 'delete', id: p.id })
+      await dropPhotos('document_id', id)
       ok(await sb.from('documents').delete().eq('id', id))
+    },
+    async removeDefect(id) { await dropPhotos('defect_id', id); ok(await sb.from('defects').delete().eq('id', id)) },
+    async saveQuote({ created_at, updated_at, ...q }, isNew) {
+      if (isNew) return void ok(await sb.from('quotes').insert(q))
+      if (!ok(await sb.from('quotes').update(q).eq('id', q.id).eq('updated_at', updated_at).select('id'))?.length) throw new Error('CONFLICT')
     },
     async upsert(t, row) { ok(await sb.from(t).upsert(row)) },
     async remove(t, id) { ok(await sb.from(t).delete().eq('id', id)) },
     async mergeCategory(from_id, to_id) { ok(await sb.rpc('merge_category', { from_id, to_id })) },
     async saveSettings(p) { ok(await sb.from('settings').update(p).eq('id', 1)) },
-    async addPhoto(document_id, blob) {
+    async addPhoto(owner, blob) {
       const { url, fields } = await photos({ action: 'sign' })
       const form = new FormData()
       for (const k in fields) form.set(k, String(fields[k]))
       form.set('file', blob)
       const res = await fetch(url, { method: 'POST', body: form })
       if (!res.ok) throw new Error('Cloudinary nie przyjęło zdjęcia. Spróbuj ponownie.')
-      ok(await sb.from('photos').insert({ document_id, public_id: fields.public_id }))
+      ok(await sb.from('photos').insert({ ...owner, public_id: fields.public_id }))
     },
-    async photoUrls(ids) { return ids.length ? (await photos({ action: 'urls', ids })).urls : {} },
+    async photoUrls(ids) {
+      const miss = ids.filter((i) => !cache[i])
+      for (let k = 0; k < miss.length; k += 50) Object.assign(cache, (await photos({ action: 'urls', ids: miss.slice(k, k + 50) })).urls)
+      return Object.fromEntries(ids.filter((i) => cache[i]).map((i) => [i, cache[i]]))
+    },
     async removePhoto(id) { await photos({ action: 'delete', id }) },
   }
 }

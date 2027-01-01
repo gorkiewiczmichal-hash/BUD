@@ -1,17 +1,25 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { errorText, type Api } from './api'
-import { applyFilters, byStatus, docTotals, gr, groupRows, nextSort, parseMoney, sum, summary, toRows, zl, type Dim, type Filters, type Row } from './calc'
+import { applyFilters, byStatus, docTotals, gr, groupRows, parseMoney, sum, summary, toRows, zl, type Dim, type Filters, type Row } from './calc'
 import { Categories } from './Categories'
 import { CostForm } from './CostForm'
 import { exportBackup, exportExcel } from './export'
-import { markPaid, today } from './form'
+import { markPaid, newItem, today, type Draft } from './form'
+import { Defects, Gallery } from './Site'
+import { Offers } from './Offers'
+import { orderBy, tooEarly } from './plan'
+import { Schedule } from './Schedule'
+import { Shopping } from './Shopping'
 import { DOC_TYPES, KINDS, STATUSES, type Contractor, type Data, type Room } from './types'
-import { Bar, Chev, CrewI, day, Dialog, Field, Gear, HomeI, ListI, money, money0, Plus, RoomI, X } from './ui'
+import { Bar, Chev, CrewI, MoreI, day, Dialog, Field, Gear, HomeI, ListI, money, money0, Plus, RoomI, X } from './ui'
 
 const DIMS: Record<Dim, string> = { room: 'Pomieszczenie', stage: 'Etap', category: 'Kategoria', kind: 'Rodzaj', contractor: 'Wykonawca lub sklep', status: 'Status' }
-const TABS = [['pulpit', 'Pulpit', HomeI], ['koszty', 'Koszty', ListI], ['pokoje', 'Pokoje', RoomI], ['ekipy', 'Ekipy', CrewI]] as const
-type Tab = (typeof TABS)[number][0] | 'ustawienia' | 'kategorie'
-const tabOf = (): Tab => { const h = location.hash.slice(1); return h === 'dane' ? 'ustawienia' : h === 'kategorie' ? h : TABS.find((t) => t[0] === h)?.[0] ?? 'pulpit' }
+const TABS = [['pulpit', 'Pulpit', HomeI], ['koszty', 'Koszty', ListI], ['pokoje', 'Pokoje', RoomI], ['wiecej', 'Więcej', MoreI]] as const
+// Te ekrany są na telefonie pod „Więcej”, a na szerokim ekranie wprost w menu.
+const EXTRA = [['ekipy', 'Ekipy'], ['harmonogram', 'Harmonogram'], ['zakupy', 'Zakupy'], ['oferty', 'Oferty'], ['usterki', 'Usterki'], ['instalacje', 'Instalacje']] as const
+const TITLES: Record<string, string> = { ...Object.fromEntries([...TABS, ...EXTRA].map((t) => [t[0], t[1]])), ustawienia: 'Ustawienia', kategorie: 'Kategorie', instalacje: 'Zdjęcia instalacji', oferty: 'Porównanie ofert' }
+type Tab = (typeof TABS)[number][0] | (typeof EXTRA)[number][0] | 'ustawienia' | 'kategorie'
+const tabOf = (): Tab => { const h = location.hash.slice(1); return h === 'dane' ? 'ustawienia' : h === 'kategorie' ? h : [...TABS, ...EXTRA].find((t) => t[0] === h)?.[0] ?? 'pulpit' }
 const floorName = (f: number) => (f < 0 ? 'Piwnica' : f === 0 ? 'Parter' : f === 1 ? 'Piętro' : `Piętro ${f}`)
 const names = (d: Data, dim: Dim): [string, string][] => dim === 'kind' ? Object.entries(KINDS) : dim === 'status' ? Object.entries(STATUSES)
   : [...(dim === 'room' ? d.rooms : dim === 'stage' ? d.stages : dim === 'category' ? d.categories : d.contractors).map((x) => [x.id, x.name] as [string, string]), ['-', dim === 'room' ? 'Cały dom' : dim === 'stage' ? 'Bez etapu' : dim === 'category' ? 'Bez kategorii' : 'Nie podano']]
@@ -19,7 +27,7 @@ const budgetOf = (d: Data, dim: Dim, key: string) => { const x = (dim === 'room'
 
 export function App({ api, account }: { api: Api; account?: { email: string; signOut: () => void; setPassword: (p: string) => Promise<void> } }) {
   const [data, setData] = useState<Data | null>(null), [err, setErr] = useState(''), [tab, setTab] = useState<Tab>(tabOf)
-  const [form, setForm] = useState<{ id?: string; room?: string } | null>(null)
+  const [form, setForm] = useState<{ id?: string; preset?: Partial<Draft> } | null>(null)
   const [room, setRoom] = useState<Partial<Room> | null>(null), [filters, setFilters] = useState<Filters>({})
   const reload = useCallback(async () => { const d = await api.load(); d.categories.sort((a, b) => a.name.localeCompare(b.name, 'pl')); setData(d); setErr('') }, [api])
   useEffect(() => {
@@ -31,22 +39,23 @@ export function App({ api, account }: { api: Api; account?: { email: string; sig
   const act = async (f: () => Promise<void>) => { try { await f(); await reload() } catch (e) { setErr(errorText(e)) } }
 
   if (!data) return <main className="center">{err ? <><p className="error" role="alert">{err}</p><div className="row"><button onClick={() => reload().catch((e) => setErr(errorText(e)))}>Spróbuj ponownie</button>{account && <button onClick={account.signOut}>Wyloguj</button>}</div></> : <p>Wczytuję…</p>}</main>
-  const p = { api, data, rows, act, reload, open: (id: string) => setForm({ id }), openRoom: (r: Partial<Room>) => setRoom(r), filters, setFilters }
+  const p = { api, data, rows, act, reload, open: (id: string) => setForm({ id }), addCost: (preset: Partial<Draft>) => setForm({ preset }), openRoom: (r: Partial<Room>) => setRoom(r), filters, setFilters }
   return <>
     <nav aria-label="Główne"><span className="brand">Wykańczanie domu</span>
-      {TABS.map(([id, label, Icon]) => <a key={id} href={'#' + id} aria-current={tab === id || (tab === 'kategorie' && id === 'koszty') ? 'page' : undefined}><Icon />{label}</a>)}
+      {TABS.map(([id, label, Icon]) => <a key={id} href={'#' + id} className={id === 'wiecej' ? 'narrow' : ''} aria-current={tab === id || (tab === 'kategorie' && id === 'koszty') || (id === 'wiecej' && EXTRA.some((e) => e[0] === tab)) ? 'page' : undefined}><Icon />{label}</a>)}
+      {EXTRA.map(([id, label]) => <a key={id} href={'#' + id} className="wideonly" aria-current={tab === id ? 'page' : undefined}>{label}</a>)}
       <button className="add" onClick={() => setForm({})}><Plus /><span>Dodaj koszt</span></button></nav>
     <main>
-      <div className="top"><h1>{tab === 'ustawienia' ? 'Ustawienia' : tab === 'kategorie' ? 'Kategorie' : TABS.find((t) => t[0] === tab)![1]}</h1><a className="icon" href="#dane" aria-label="Ustawienia"><Gear /></a></div>
+      <div className="top"><h1>{TITLES[tab]}</h1><a className="icon" href="#dane" aria-label="Ustawienia"><Gear /></a></div>
       {api.demo && <p className="hint">Wersja pokazowa z przykładowymi danymi. Zmiany znikną po odświeżeniu.</p>}
       {err && <p className="error" role="alert">{err} <button className="link" onClick={() => setErr('')}>Ukryj</button></p>}
-      {tab === 'pulpit' ? <Dash {...p} add={() => setForm({})} /> : tab === 'koszty' ? <Costs {...p} /> : tab === 'pokoje' ? <Rooms {...p} /> : tab === 'ekipy' ? <Crews {...p} /> : tab === 'kategorie' ? <Categories {...p} /> : <Settings {...p} account={account} />}
+      {tab === 'pulpit' ? <Dash {...p} add={() => setForm({})} /> : tab === 'koszty' ? <Costs {...p} /> : tab === 'pokoje' ? <Rooms {...p} /> : tab === 'ekipy' ? <Crews {...p} /> : tab === 'wiecej' ? <More data={data} /> : tab === 'harmonogram' ? <Schedule {...p} /> : tab === 'zakupy' ? <Shopping {...p} /> : tab === 'oferty' ? <Offers {...p} /> : tab === 'usterki' ? <Defects {...p} /> : tab === 'instalacje' ? <Gallery {...p} /> : tab === 'kategorie' ? <Categories {...p} /> : <Settings {...p} account={account} />}
     </main>
-    {room && <RoomDialog {...p} room={room} onClose={() => setRoom(null)} addCost={(id) => setForm({ room: id })} />}
-    {form && <CostForm key={form.id ?? 'new'} api={api} data={data} docId={form.id} room={form.room} onClose={() => setForm(null)} onSaved={reload} />}
+    {room && <RoomDialog {...p} room={room} onClose={() => setRoom(null)} toCost={(id) => setForm({ preset: { items: [newItem(id)] } })} />}
+    {form && <CostForm key={form.id ?? 'new'} api={api} data={data} docId={form.id} preset={form.preset} onClose={() => setForm(null)} onSaved={reload} />}
   </>
 }
-export type P = { api: Api; data: Data; rows: Row[]; act: (f: () => Promise<void>) => Promise<void>; reload: () => Promise<void>; open: (id: string) => void; openRoom: (r: Partial<Room>) => void; filters: Filters; setFilters: (f: Filters) => void }
+export type P = { api: Api; data: Data; rows: Row[]; act: (f: () => Promise<void>) => Promise<void>; reload: () => Promise<void>; open: (id: string) => void; addCost: (p: Partial<Draft>) => void; openRoom: (r: Partial<Room>) => void; filters: Filters; setFilters: (f: Filters) => void }
 
 function Dash({ data, rows, openRoom, add }: P & { add: () => void }) {
   const s = summary(data, rows), house = rows.filter((r) => !r.room)
@@ -116,7 +125,7 @@ function Rooms({ data, rows, openRoom }: P) {
 const numOr = (s: string) => { const n = s.trim() ? Number(s.replace(',', '.')) : null; return n != null && !(n > 0) ? NaN : n }
 export const dec = (n: number | null | undefined) => (n == null ? '' : String(n).replace('.', ','))
 
-function RoomDialog({ api, data, rows, reload, open, room, onClose, addCost }: P & { room: Partial<Room>; onClose: () => void; addCost: (id: string) => void }) {
+function RoomDialog({ api, data, rows, reload, open, room, onClose, toCost }: P & { room: Partial<Room>; onClose: () => void; toCost: (id: string) => void }) {
   const r = data.rooms.find((x) => x.id === room.id), [edit, setEdit] = useState(!r), [err, setErr] = useState(''), [ask, setAsk] = useState(false)
   const [v, setV] = useState({ name: r?.name ?? '', floor: String(r?.floor ?? 0), area: dec(r?.area_m2), height: dec(r?.height_m), budget: dec(r?.budget), notes: r?.notes ?? '' })
   const on = (k: keyof typeof v) => ({ id: 'r-' + k, value: v[k], onChange: (e: { target: { value: string } }) => setV({ ...v, [k]: e.target.value }) })
@@ -132,7 +141,7 @@ function RoomDialog({ api, data, rows, reload, open, room, onClose, addCost }: P
     <div className="grid"><Field label="Nazwa"><input {...on('name')} autoFocus /></Field><Field label="Poziom"><select {...on('floor')}>{[-1, 0, 1, 2].map((f) => <option key={f} value={f}>{floorName(f)}</option>)}</select></Field>
       <Field label="Powierzchnia, m²"><input inputMode="decimal" {...on('area')} /></Field><Field label="Wysokość, m"><input inputMode="decimal" {...on('height')} /></Field><Field label="Budżet, zł"><input inputMode="decimal" {...on('budget')} /></Field><Field label="Notatki" wide><textarea rows={4} {...on('notes')} /></Field></div></Dialog>
   const b = r!.budget == null ? null : gr(r!.budget)
-  return <Dialog title={r!.name} onClose={onClose} foot={<><button onClick={() => setEdit(true)}>Edytuj</button><span className="grow" /><button className="primary" onClick={() => { onClose(); addCost(r!.id) }}>Dodaj koszt</button></>}>
+  return <Dialog title={r!.name} onClose={onClose} foot={<><button onClick={() => setEdit(true)}>Edytuj</button><span className="grow" /><button className="primary" onClick={() => { onClose(); toCost(r!.id) }}>Dodaj koszt</button></>}>
     <p className="hint">{[floorName(r!.floor), r!.area_m2 && `${dec(r!.area_m2)} m²`, r!.height_m && `wysokość ${dec(r!.height_m)} m`].filter(Boolean).join(' · ')}</p>
     <p className="huge">{money0(total)}</p><Bar s={byStatus(mine)} budget={b} />
     <p>{b == null ? 'Budżet nie jest ustawiony.' : total > b ? <span className="over">{money0(total - b)} ponad budżet {money0(b)}.</span> : `Z budżetu ${money0(b)} zostaje ${money0(b - total)}.`}{!!r!.area_m2 && !!total && ` To ${money0(total / r!.area_m2)} za m².`}</p>
@@ -144,12 +153,13 @@ function Crews({ api, data, act, open }: P) {
   const [edit, setEdit] = useState<Contractor | null>(null), tot = docTotals(data), docs = new Map(data.documents.map((d) => [d.id, d])), now = today()
   const name = (id: string | null) => data.contractors.find((c) => c.id === id)?.name ?? 'Nie podano'
   const due = data.payments.filter((p) => !p.paid_date && docs.has(p.document_id)).sort((a, b) => (a.due_date ?? '9').localeCompare(b.due_date ?? '9'))
+  const openDefects = (id: string | null) => data.defects.filter((u) => id && u.contractor_id === id && u.status !== 'odebrana').length
   const [busy, setBusy] = useState('')
   const list = data.contractors.map((c) => { const t = { value: 0, paid: 0, left: 0 }; for (const d of data.documents) if (d.contractor_id === c.id && d.type !== 'plan') { const x = tot.get(d.id)!; t.value += x.value; t.paid += x.paid; t.left += x.left } return { c, t } }).sort((a, b) => b.t.value - a.t.value)
   return <>
     <div className="row"><button className="primary" onClick={() => setEdit({ id: '', name: '', kind: 'wykonawca', phone: '', notes: '' })}><Plus /> Dodaj wykonawcę lub sklep</button></div>
     <h2>Do zapłaty</h2>
-    {due.length ? <ul className="entries dues">{due.map((p) => { const d = docs.get(p.document_id)!; return <li key={p.id}><button onClick={() => open(d.id)}><span><b>{name(d.contractor_id)}</b><small className={p.due_date && p.due_date < now ? 'over' : ''}>{[p.due_date ? (p.due_date < now ? 'po terminie, ' : '') + day(p.due_date) : 'bez terminu', p.note].filter(Boolean).join(' · ')}</small></span><span className="amt">{money(gr(p.amount))}</span></button>
+    {due.length ? <ul className="entries dues">{due.map((p) => { const d = docs.get(p.document_id)!; return <li key={p.id}><button onClick={() => open(d.id)}><span><b>{name(d.contractor_id)}</b><small className={p.due_date && p.due_date < now ? 'over' : ''}>{[p.due_date ? (p.due_date < now ? 'po terminie, ' : '') + day(p.due_date) : 'bez terminu', p.note].filter(Boolean).join(' · ')}</small>{openDefects(d.contractor_id) > 0 && <small className="over">nieodebrane usterki: {openDefects(d.contractor_id)}</small>}</span><span className="amt">{money(gr(p.amount))}</span></button>
       <button disabled={!!busy} onClick={async () => { setBusy(p.id); await act(() => api.saveDoc(markPaid(data, d.id, p.id), d.updated_at)); setBusy('') }}>{d.type === 'zwrot' ? 'Wróciło' : 'Zapłacone'}</button></li> })}</ul> : <p className="hint">Nie ma zaplanowanych płatności. Terminy i transze dodasz w umowie lub fakturze.</p>}
     {(['wykonawca', 'sklep'] as const).map((k) => <section key={k}><h2>{k === 'sklep' ? 'Sklepy' : 'Wykonawcy'}</h2><ul className="entries">{list.filter((x) => x.c.kind === k).map(({ c, t }) => <li key={c.id}><button onClick={() => setEdit(c)}><span><b>{c.name}</b><small>{c.phone || 'bez telefonu'}</small></span><span className="amt">{money(t.value)}<small>{t.left ? `zostało ${money(t.left)}` : 'rozliczone'}</small></span></button></li>)}</ul></section>)}
     {edit && <CrewDialog key={edit.id} {...{ api, data, act, open }} c={edit} onClose={() => setEdit(null)} />}
@@ -172,17 +182,19 @@ function Settings({ api, data, act, account }: P & { account?: { email: string; 
   const old = !s.last_download_at || Date.now() - Date.parse(s.last_download_at) > 7 * 864e5
   return <>
     <section><h2>Budżet</h2><div className="tools"><Field label="Budżet całkowity, zł"><input id="s-budget" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} /></Field><Field label="Rezerwa, %"><input id="s-res" inputMode="decimal" value={res} onChange={(e) => setRes(e.target.value)} /></Field><button className="primary" onClick={save}>Zapisz</button></div>{msg && <p className="hint" role="status">{msg}</p>}</section>
-    <div className="cols"><Names {...{ api, data, act }} t="stages" title="Etapy" /><section><h2>Kategorie wydatków</h2><p>Masz ich {data.categories.length}. Dodasz je, połączysz i ustawisz im budżety na osobnym ekranie.</p><a className="btn" href="#kategorie">Zarządzaj kategoriami</a></section></div>
+    <div className="cols"><section><h2>Etapy</h2><p>Nazwy, budżety, terminy i zależności etapów ustawisz w harmonogramie.</p><a className="btn" href="#harmonogram">Otwórz harmonogram</a></section><section><h2>Kategorie wydatków</h2><p>Masz ich {data.categories.length}. Dodasz je, połączysz i ustawisz im budżety na osobnym ekranie.</p><a className="btn" href="#kategorie">Zarządzaj kategoriami</a></section></div>
     <section><h2>Kopia danych</h2><p className={old ? 'warn' : ''}>{s.last_download_at ? `Ostatnio pobrana ${new Date(s.last_download_at).toLocaleDateString('pl')}.` : 'Nie była jeszcze pobierana.'}{old && ' Pobieraj ją co tydzień i trzymaj poza aplikacją.'}</p><p className="hint">Plik zawiera wszystkie wpisy, bez zdjęć. Zdjęcia są w Cloudinary.</p>
       <button onClick={() => act(async () => { exportBackup(data); await api.saveSettings({ last_download_at: new Date().toISOString() }) })}>Pobierz kopię</button></section>
     {account && <section><h2>Konto</h2><p>{account.email}</p><form className="tools" onSubmit={(e) => { e.preventDefault(); if (pw.length < 10) return setMsg('Hasło musi mieć co najmniej 10 znaków.'); account.setPassword(pw).then(() => { setPw(''); setMsg('Hasło zmienione.') }, (x) => setMsg(errorText(x))) }}><Field label="Nowe hasło"><input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></Field><button>Zmień hasło</button><button type="button" onClick={account.signOut}>Wyloguj</button></form></section>}
   </>
 }
-function Names({ api, data, act, t, title }: Pick<P, 'api' | 'data' | 'act'> & { t: 'stages'; title: string }) {
-  const [add, setAdd] = useState(''), list = data[t]
-  return <section><h2>{title}</h2><ul className="names">{list.map((x) => <li key={x.id}>
-    <input aria-label="Nazwa" defaultValue={x.name} onBlur={(e) => { const name = e.target.value.trim(); if (!name) e.target.value = x.name; else if (name !== x.name) act(() => api.upsert(t, { ...x, name })) }} />
-    <input aria-label={`Budżet: ${x.name}`} placeholder="budżet" inputMode="decimal" defaultValue={dec(x.budget)} onBlur={(e) => { const b = parseMoney(e.target.value); if (b != null && !(b >= 0)) { e.target.value = dec(x.budget); return } const budget = b == null ? null : zl(b); if (budget !== x.budget) act(() => api.upsert(t, { ...x, budget })) }} />
-    <button className="icon" aria-label={`Usuń: ${x.name}`} onClick={() => act(() => api.remove(t, x.id))}><X /></button></li>)}</ul>
-    <form className="names" onSubmit={(e) => { e.preventDefault(); if (add.trim()) { act(() => api.upsert(t, { id: crypto.randomUUID(), name: add.trim(), budget: null, sort: nextSort(list) })); setAdd('') } }}><input aria-label={`Nowa pozycja: ${title}`} placeholder="Dodaj kolejną" value={add} onChange={(e) => setAdd(e.target.value)} /><button>Dodaj</button></form></section>
+function More({ data }: { data: Data }) {
+  const now = today(), late = data.shopping.filter((b) => b.status === 'do_kupienia' && (orderBy(b, data.stages) ?? '9') <= now).length
+  const clash = data.stages.filter((s) => tooEarly(s, data.stages)).length, bad = data.defects.filter((d) => d.status !== 'odebrana').length
+  const notes: Record<string, [string, boolean?]> = {
+    ekipy: ['kontakty, płatności i transze'], harmonogram: clash ? [`${clash} z kolizją terminów`, true] : ['etapy, schnięcie i kolejność'],
+    zakupy: late ? [`${late} do zamówienia teraz`, true] : ['co i do kiedy zamówić'], oferty: [`porównania: ${data.quotes.length}`],
+    usterki: [bad ? `nieodebrane: ${bad}` : 'wszystko odebrane'], instalacje: [`zdjęcia: ${data.photos.filter((p) => !p.document_id && !p.defect_id).length}`] }
+  return <ul className="entries more">{EXTRA.map(([id]) => <li key={id}><a href={'#' + id}><span><b>{TITLES[id]}</b><small className={notes[id][1] ? 'over' : ''}>{notes[id][0]}</small></span><Chev /></a></li>)}
+    <li><a href="#kategorie"><span><b>Kategorie</b><small>nazwy i budżety</small></span><Chev /></a></li><li><a href="#dane"><span><b>Ustawienia</b><small>budżet, kopia danych, konto</small></span><Chev /></a></li></ul>
 }

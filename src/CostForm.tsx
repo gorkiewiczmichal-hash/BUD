@@ -7,8 +7,8 @@ import { day, Dialog, Field, money, Plus, X } from './ui'
 
 const MODES: Record<Exclude<SplitMode, 'single'>, string> = { equal: 'Po równo', area: 'Według m²', manual: 'Ręcznie' }
 
-export function CostForm({ api, data, docId, room, onClose, onSaved }: { api: Api; data: Data; docId?: string; room?: string; onClose: () => void; onSaved: () => Promise<void> }) {
-  const [x, setX] = useState<Draft>(() => (docId ? toDraft(data, docId) : newDraft(room)))
+export function CostForm({ api, data, docId, preset, onClose, onSaved }: { api: Api; data: Data; docId?: string; preset?: Partial<Draft>; onClose: () => void; onSaved: () => Promise<void> }) {
+  const [x, setX] = useState<Draft>(() => (docId ? toDraft(data, docId) : { ...newDraft(), ...preset }))
   const first = useRef(JSON.stringify(x))
   const [files, setFiles] = useState<{ file: File; url: string }[]>([])
   const [urls, setUrls] = useState<Record<string, PhotoUrl>>({})
@@ -50,7 +50,7 @@ export function CostForm({ api, data, docId, room, onClose, onSaved }: { api: Ap
       }
       for (const [n, f] of files.entries()) {
         setBusy(`Wysyłam zdjęcie ${n + 1} z ${files.length}…`)
-        await api.addPhoto(x.id, await shrink(f.file))
+        await api.addPhoto({ document_id: x.id }, await shrink(f.file))
         setFiles((o) => o.filter((v) => v !== f))
       }
       await onSaved(); onClose()
