@@ -1,0 +1,76 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { Data, SaveDoc, Settings, Table } from './types'
+
+export type PhotoUrl = { thumb: string; full: string }
+export interface Api {
+  demo?: boolean
+  load(): Promise<Data>
+  saveDoc(d: SaveDoc, expected: string | null): Promise<void>
+  removeDoc(id: string): Promise<void>
+  upsert(t: Table, row: { id: string } & Record<string, unknown>): Promise<void>
+  remove(t: Table, id: string): Promise<void>
+  saveSettings(p: Partial<Settings>): Promise<void>
+  addPhoto(documentId: string, photo: Blob): Promise<void>
+  photoUrls(ids: string[]): Promise<Record<string, PhotoUrl>>
+  removePhoto(id: string): Promise<void>
+}
+
+const MESSAGES: Record<string, string> = {
+  CONFLICT: 'Ktoś zmienił ten wpis w międzyczasie. Zamknij go i otwórz ponownie, żeby zobaczyć aktualną wersję.',
+  BAD_SPLIT: 'Podział na pomieszczenia nie zgadza się z kwotą pozycji.',
+  BAD_AMOUNT: 'Sprawdź kwoty pozycji.', BAD_PAYMENT: 'Sprawdź kwoty płatności.',
+  PLAN_PAID: 'Plan nie może mieć płatności. Zmień rodzaj wpisu.',
+}
+export function errorText(e: unknown): string {
+  const x = e as { code?: string; message?: string }
+  if (x?.code === '23503') return 'Nie można usunąć, bo są do tego przypisane koszty. Najpierw je przenieś.'
+  for (const k in MESSAGES) if (x?.message?.includes(k)) return MESSAGES[k]
+  if (/fetch|network/i.test(x?.message ?? '')) return 'Brak połączenia. Sprawdź internet i spróbuj ponownie.'
+  return x?.message || 'Coś poszło nie tak. Spróbuj ponownie.'
+}
+
+export function supabaseApi(sb: SupabaseClient): Api {
+  const ok = <T>(r: { data: T; error: unknown }) => { if (r.error) throw r.error; return r.data }
+  const photos = async (body: object) => {
+    const { data, error } = await sb.functions.invoke('photos', { body })
+    if (error) throw new Error('Usługa zdjęć nie odpowiada. Spróbuj ponownie za chwilę.')
+    return data
+  }
+  return {
+    async load() {
+      const d = ok(await sb.rpc('load_all')) as Data
+      if (!d.settings) throw new Error('To konto nie ma dostępu do danych. Trzeba je dopisać do tabeli members.')
+      return d
+    },
+    async saveDoc(doc, expected) { ok(await sb.rpc('save_document', { doc, expected })) },
+    async removeDoc(id) {
+      for (const p of ok(await sb.from('photos').select('id').eq('document_id', id)) ?? []) await photos({ action: 'delete', id: p.id })
+      ok(await sb.from('documents').delete().eq('id', id))
+    },
+    async upsert(t, row) { ok(await sb.from(t).upsert(row)) },
+    async remove(t, id) { ok(await sb.from(t).delete().eq('id', id)) },
+    async saveSettings(p) { ok(await sb.from('settings').update(p).eq('id', 1)) },
+    async addPhoto(document_id, blob) {
+      const { url, fields } = await photos({ action: 'sign' })
+      const form = new FormData()
+      for (const k in fields) form.set(k, String(fields[k]))
+      form.set('file', blob)
+      const res = await fetch(url, { method: 'POST', body: form })
+      if (!res.ok) throw new Error('Cloudinary nie przyjęło zdjęcia. Spróbuj ponownie.')
+      ok(await sb.from('photos').insert({ document_id, public_id: fields.public_id }))
+    },
+    async photoUrls(ids) { return ids.length ? (await photos({ action: 'urls', ids })).urls : {} },
+    async removePhoto(id) { await photos({ action: 'delete', id }) },
+  }
+}
+
+/** Zmniejsza zdjęcie przed wysłaniem. Usuwa też dane o lokalizacji. */
+export async function shrink(file: File, max = 2000): Promise<Blob> {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => { throw new Error(`Nie umiem otworzyć pliku „${file.name}”. Użyj zdjęcia JPG lub PNG.`) })
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height))
+  const c = document.createElement('canvas')
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k)
+  const g = c.getContext('2d')!
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height)
+  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('Nie udało się zmniejszyć zdjęcia.'))), 'image/jpeg', 0.82))
+}
