@@ -55,7 +55,7 @@ export function demoApi(): Api {
   }
   return {
     demo: true,
-    load: async () => structuredClone(d),
+    load: async () => { for (const t of ['rooms', 'stages', 'categories'] as const) (d[t] as { sort: number }[]).sort((a, b) => a.sort - b.sort); return structuredClone(d) },
     async saveDoc(s: SaveDoc) {
       const old = d.documents.find((x) => x.id === s.id), { items, payments, ...head } = s
       const now = new Date().toISOString()
@@ -72,6 +72,7 @@ export function demoApi(): Api {
       if (used) throw Object.assign(new Error('fk'), { code: '23503' })
       d[t] = (d[t] as { id: string }[]).filter((x) => x.id !== id) as never
     },
+    async mergeCategory(from, to) { for (const i of d.items) if (i.category_id === from) i.category_id = to; d.categories = d.categories.filter((c) => c.id !== from) },
     async saveSettings(p) { Object.assign(d.settings, p) },
     async addPhoto(document_id, blob) { const id = crypto.randomUUID(); urls.set(id, URL.createObjectURL(blob)); d.photos.push({ id, document_id, public_id: id, created_at: '' }) },
     async photoUrls(ids) { return Object.fromEntries(ids.map((i) => [i, { thumb: urls.get(i)!, full: urls.get(i)! }])) },

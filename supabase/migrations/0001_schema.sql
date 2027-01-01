@@ -181,6 +181,17 @@ begin
   if exists (select 1 from public.payments where document_id = did and (amount < 0) <> (dtype = 'zwrot')) then raise exception 'BAD_PAYMENT'; end if;
 end $$;
 
+-- Przenosi koszty do innej kategorii (null = bez kategorii) i usuwa starą, w jednej transakcji.
+create function public.merge_category(from_id uuid, to_id uuid) returns void
+language plpgsql security invoker set search_path = '' as $$
+begin
+  if from_id = to_id then raise exception 'SAME_CATEGORY'; end if;
+  -- zmiana updated_at chroni przed zapisem starej wersji z formularza otwartego u drugiej osoby
+  update public.documents set updated_at = clock_timestamp() where id in (select document_id from public.items where category_id = from_id);
+  update public.items set category_id = to_id where category_id = from_id;
+  delete from public.categories where id = from_id;
+end $$;
+
 -- Cotygodniowa kopia w bazie (8 ostatnich).
 create function private.make_backup() returns void
 language plpgsql security definer set search_path = '' as $$
@@ -208,8 +219,8 @@ begin
 end $$;
 
 revoke all on function private.make_backup(), private.restore_backup(jsonb) from public;
-revoke all on function public.load_all(), public.save_document(jsonb, timestamptz) from public, anon;
-grant execute on function public.load_all(), public.save_document(jsonb, timestamptz) to authenticated;
+revoke all on function public.load_all(), public.save_document(jsonb, timestamptz), public.merge_category(uuid, uuid) from public, anon;
+grant execute on function public.load_all(), public.save_document(jsonb, timestamptz), public.merge_category(uuid, uuid) to authenticated;
 
 insert into public.settings default values;
 insert into public.stages (sort, name) select o, n from unnest(array[

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { errorText, shrink, type Api, type PhotoUrl } from './api'
-import { docTotals, parseMoney, zl } from './calc'
+import { docTotals, nextSort, parseMoney, zl } from './calc'
 import { changeType, draftTotal, draftValue, newDraft, newItem, newPay, splitOf, toDraft, toSave, type Draft, type DraftItem } from './form'
 import { DOC_TYPES, KINDS, type Data, type DocType, type Kind, type SplitMode } from './types'
 import { day, Dialog, Field, money, Plus, X } from './ui'
@@ -16,6 +16,13 @@ export function CostForm({ api, data, docId, room, onClose, onSaved }: { api: Ap
   const [more, setMore] = useState(!!docId)
   const [err, setErr] = useState(''), [busy, setBusy] = useState(''), [ask, setAsk] = useState<'' | 'delete' | 'close'>('')
   const saved = useRef(false)
+  const [newCat, setNewCat] = useState<{ item: string; name: string } | null>(null)
+  async function addCat() {
+    const name = newCat!.name.trim()
+    if (!name) return
+    const same = data.categories.find((c) => c.name.toLocaleLowerCase('pl') === name.toLocaleLowerCase('pl')), id = same?.id ?? crypto.randomUUID()
+    try { if (!same) { await api.upsert('categories', { id, name, budget: null, sort: nextSort(data.categories) }); await onSaved() } item(newCat!.item, { category_id: id }); setNewCat(null) } catch (e) { setErr(errorText(e)) }
+  }
   const photos = data.photos.filter((p) => p.document_id === x.id && !gone.includes(p.id)), photoKey = photos.map((p) => p.id).join()
   useEffect(() => { if (photoKey) api.photoUrls(photoKey.split(',')).then(setUrls, (e) => setErr(errorText(e))) }, [photoKey])
 
@@ -81,8 +88,9 @@ export function CostForm({ api, data, docId, room, onClose, onSaved }: { api: Ap
               : <Field label="Kwota brutto, zł"><input id={`a${n}`} className="big" inputMode="decimal" value={i.amount} onChange={(e) => item(i.id, { amount: e.target.value })} autoFocus={!docId && !n} /></Field>}
             <Field label="Za co" wide={plan}><input id={`d${n}`} value={i.description} onChange={(e) => item(i.id, { description: e.target.value })} /></Field>
             {i.rooms.length === 1 && <Field label="Pomieszczenie">{roomSelect(i, 0)}</Field>}
-            <Field label="Kategoria"><select value={i.category_id} onChange={(e) => item(i.id, { category_id: e.target.value })}><option value="">Bez kategorii</option>{data.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+            <Field label="Kategoria"><select id={`k${n}`} value={i.category_id} onChange={(e) => (e.target.value === '+' ? setNewCat({ item: i.id, name: '' }) : item(i.id, { category_id: e.target.value }))}><option value="">Bez kategorii</option>{data.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}<option value="+">+ Nowa kategoria…</option></select></Field>
           </div>
+          {newCat?.item === i.id && <div className="split"><Field label="Nazwa nowej kategorii"><input id="newcat" autoFocus value={newCat.name} onChange={(e) => setNewCat({ ...newCat, name: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCat() } }} /></Field><div className="row"><button type="button" className="primary" onClick={addCat}>Dodaj kategorię</button><button type="button" onClick={() => setNewCat(null)}>Anuluj</button></div></div>}
           {i.rooms.length > 1 && <div className="split">
             <div className="seg" role="group" aria-label="Sposób podziału">{(Object.keys(MODES) as (keyof typeof MODES)[]).map((m) => <button type="button" key={m} aria-pressed={i.mode === m} onClick={() => item(i.id, { mode: m, rooms: m === 'manual' ? i.rooms.map((r, k) => ({ ...r, amount: String(zl(parts[k])).replace('.', ',') })) : i.rooms })}>{MODES[m]}</button>)}</div>
             {i.rooms.map((r, k) => <div className="srow" key={k}>{roomSelect(i, k)}

@@ -96,3 +96,4 @@ export function summary(d: Data, rows: Row[]) {
   const reserve = budget == null ? 0 : Math.round((budget * d.settings.reserve_pct) / 100)
   return { ...s, forecast, budget, reserve, free: budget == null ? null : budget - reserve - forecast }
 }
+export const nextSort = (a: { sort: number }[]) => Math.max(0, ...a.map((x) => x.sort)) + 1

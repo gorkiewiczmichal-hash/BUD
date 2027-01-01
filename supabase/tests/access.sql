@@ -44,6 +44,22 @@ do $$ declare d jsonb := pg_temp.doc('faktura','20','20','5'); u timestamptz; be
   begin perform public.save_document(d, u); raise exception 'brak konfliktu'; exception when others then assert sqlerrm='CONFLICT', sqlerrm; end;
   perform public.save_document(pg_temp.doc('zwrot','-3','-3') || jsonb_build_object('refund_of', d->>'id'));
 end $$;
+-- łączenie kategorii przenosi koszty i unieważnia otwarte formularze
+do $$ declare a uuid; b uuid; d jsonb := pg_temp.doc('faktura','7','7'); u timestamptz; begin
+  select id into a from public.categories where name='Płytki'; select id into b from public.categories where name='Inne';
+  d := jsonb_set(d, '{items,0,category_id}', to_jsonb(a)); perform public.save_document(d);
+  select updated_at into u from public.documents where id=(d->>'id')::uuid;
+  perform public.merge_category(a, b);
+  assert (select category_id from public.items where document_id=(d->>'id')::uuid)=b and not exists (select 1 from public.categories where id=a);
+  begin perform public.save_document(d, u); raise exception 'brak konfliktu'; exception when others then assert sqlerrm='CONFLICT', sqlerrm; end;
+  perform public.merge_category(b, null);
+  assert (select category_id from public.items where document_id=(d->>'id')::uuid) is null;
+  delete from public.documents where id=(d->>'id')::uuid;
+end $$;
+set request.jwt.claim.sub='00000000-0000-0000-0000-000000000003';
+select public.merge_category((select id from public.categories limit 1), null);
+reset role;
+do $$ begin assert (select count(*) from public.categories)=14; end $$;
 -- kopia i przywrócenie dają te same dane
 reset role;
 do $$ declare a jsonb := public.load_all(); b jsonb; begin

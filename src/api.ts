@@ -9,6 +9,7 @@ export interface Api {
   removeDoc(id: string): Promise<void>
   upsert(t: Table, row: { id: string } & Record<string, unknown>): Promise<void>
   remove(t: Table, id: string): Promise<void>
+  mergeCategory(from: string, to: string | null): Promise<void>
   saveSettings(p: Partial<Settings>): Promise<void>
   addPhoto(documentId: string, photo: Blob): Promise<void>
   photoUrls(ids: string[]): Promise<Record<string, PhotoUrl>>
@@ -49,6 +50,7 @@ export function supabaseApi(sb: SupabaseClient): Api {
     },
     async upsert(t, row) { ok(await sb.from(t).upsert(row)) },
     async remove(t, id) { ok(await sb.from(t).delete().eq('id', id)) },
+    async mergeCategory(from_id, to_id) { ok(await sb.rpc('merge_category', { from_id, to_id })) },
     async saveSettings(p) { ok(await sb.from('settings').update(p).eq('id', 1)) },
     async addPhoto(document_id, blob) {
       const { url, fields } = await photos({ action: 'sign' })
