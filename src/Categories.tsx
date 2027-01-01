@@ -3,25 +3,18 @@ import { dec, Groups, type P } from './App'
 import { errorText } from './api'
 import { byStatus, gr, nextSort, parseMoney, sum, zl } from './calc'
 import type { Category } from './types'
-import { Bar, Chev, Dialog, Field, money, money0, Plus } from './ui'
+import { Bar, Dialog, Field, money, money0, Plus } from './ui'
 
 export function Categories(p: P) {
-  const { api, data, rows, act } = p, list = data.categories
-  const [edit, setEdit] = useState<Category | null>(null), [busy, setBusy] = useState(false)
-  const swap = async (k: number, to: number) => {
-    setBusy(true)
-    const order = [...list]; [order[k], order[to]] = [order[to], order[k]]
-    await act(async () => { for (const [n, c] of order.entries()) if (c.sort !== n + 1) await api.upsert('categories', { ...c, sort: n + 1 }) })
-    setBusy(false)
-  }
+  const { data, rows } = p, list = data.categories
+  const [edit, setEdit] = useState<Category | null>(null)
   const none = rows.filter((r) => !r.category), planned = list.reduce((a, c) => a + gr(c.budget), 0)
   return <>
     <p className="hint">Dotknij kategorii, żeby zmienić nazwę lub budżet, zobaczyć koszty albo połączyć ją z inną.{!!planned && ` Budżety kategorii razem: ${money0(planned)}.`}</p>
     <div className="row"><button className="primary" onClick={() => setEdit({ id: '', name: '', budget: null, sort: nextSort(list) })}><Plus /> Dodaj kategorię</button><a className="btn" href="#koszty">Wróć do kosztów</a></div>
-    <ul className="cats">{list.map((c, k) => {
+    <ul className="cats">{list.map((c) => {
       const mine = rows.filter((r) => r.category === c.id), v = sum(mine), b = c.budget == null ? null : gr(c.budget)
-      return <li key={c.id}><button onClick={() => setEdit(c)}><span>{c.name}<small className={b != null && v > b ? 'over' : ''}>{b == null ? 'bez budżetu' : v > b ? `${money0(v - b)} ponad budżet` : `zostaje ${money0(b - v)} z ${money0(b)}`}</small></span><strong>{money0(v)}</strong><Bar s={byStatus(mine)} budget={b} /></button>
-        <button className="icon up" aria-label={`Przesuń wyżej: ${c.name}`} disabled={busy || !k} onClick={() => swap(k, k - 1)}><Chev /></button><button className="icon" aria-label={`Przesuń niżej: ${c.name}`} disabled={busy || k === list.length - 1} onClick={() => swap(k, k + 1)}><Chev /></button></li>
+      return <li key={c.id}><button onClick={() => setEdit(c)}><span>{c.name}<small className={b != null && v > b ? 'over' : ''}>{b == null ? 'bez budżetu' : v > b ? `${money0(v - b)} ponad budżet` : `zostaje ${money0(b - v)} z ${money0(b)}`}</small></span><strong>{money0(v)}</strong><Bar s={byStatus(mine)} budget={b} /></button></li>
     })}</ul>
     {!!none.length && <p>Koszty bez kategorii: <strong>{money(sum(none))}</strong>. <a href="#koszty" onClick={() => p.setFilters({ category: '-' })}>Pokaż je</a></p>}
     {edit && <CategoryDialog key={edit.id} {...p} c={edit} onClose={() => setEdit(null)} />}

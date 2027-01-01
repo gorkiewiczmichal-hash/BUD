@@ -62,5 +62,4 @@ fieldset{border:0;margin:0;padding:0}.seg{display:flex;flex-wrap:wrap;gap:6px;ma
 .btn{color:inherit;text-decoration:none;border-radius:8px}
 .cats{list-style:none;margin:16px 0;padding:0;border-top:3px solid var(--ink)}.cats li{display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--line)}
 .cats li>button:first-child{flex:1;border:0;background:none;display:grid;grid-template-columns:minmax(0,1fr) auto;justify-content:stretch;gap:2px 12px;text-align:left;padding:10px 0}.cats .bar{grid-column:1/-1;width:100%;margin-top:4px}.cats strong{align-self:start}
-.cats .icon svg{transform:rotate(90deg)}.cats .up svg{transform:rotate(-90deg)}
 .dbody h2{margin-top:24px}

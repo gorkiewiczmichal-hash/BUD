@@ -21,7 +21,7 @@ export function App({ api, account }: { api: Api; account?: { email: string; sig
   const [data, setData] = useState<Data | null>(null), [err, setErr] = useState(''), [tab, setTab] = useState<Tab>(tabOf)
   const [form, setForm] = useState<{ id?: string; room?: string } | null>(null)
   const [room, setRoom] = useState<Partial<Room> | null>(null), [filters, setFilters] = useState<Filters>({})
-  const reload = useCallback(async () => { const d = await api.load(); setData(d); setErr('') }, [api])
+  const reload = useCallback(async () => { const d = await api.load(); d.categories.sort((a, b) => a.name.localeCompare(b.name, 'pl')); setData(d); setErr('') }, [api])
   useEffect(() => {
     const go = () => reload().catch((e) => setErr(errorText(e))), vis = () => { if (!document.hidden) go() }, hash = () => { setTab(tabOf()); scrollTo(0, 0) }
     go(); document.addEventListener('visibilitychange', vis); addEventListener('hashchange', hash)
